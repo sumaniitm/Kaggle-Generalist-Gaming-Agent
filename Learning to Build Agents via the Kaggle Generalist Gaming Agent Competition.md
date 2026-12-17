@@ -104,6 +104,22 @@ Watch `steps` as the agent gets heavier. A model that takes 1 s per reply manage
 - **Build:** a description parser that maps the text to a candidate action set. An action probe that tries each candidate key in the first few seconds and measures how much the screen changes, so the agent learns which keys matter. Feed both into a rule-based (heuristic) policy.
 - **Done when:** the heuristic agent beats both random agents on at least 3 of the 4 practice games, and every decision stays inside your latency budget.
 
+#### The four sample games, as seen in 2-minute random-agent recordings (17 Dec)
+
+| Game | How it plays | To start | To play again after the end | Score on screen | Random agent in 2 minutes |
+| --- | --- | --- | --- | --- | --- |
+| `off_line` | Real-time: keep a square on a vertical line, dodge orange squares, catch blue ones | Space | Space on the title screen | “Score” top left; 1 point per 1/6 s on the line | Best life 45; only restarted by chance |
+| `asteroid_capitalist` | Real-time shooter: WASD or arrows to fly, mouse to aim, hold left button to fire | Click the PLAY button | Click PLAY on the “you earned $N” screen | “$ N” top centre; lives as ship icons top left | About 30 s on the menu, about 60 s playing, earned $170, then stuck about 30 s on the end screen |
+| `blarglike` | Turn-based grid game: one step per arrow press; every move costs battery (50) | Any key | Press R once the battery reaches 0 | “Score: N” in the top status bar, with battery and floor | Score 1; battery gone within a minute, then stuck for the rest: R is not in its key list |
+| `cavebots` | Real-time strategy: left-click to dig, right-click to move, Q W E R to build, arrows scroll | Click PLAY (it wandered into Settings first) | Click OK after a battle, then PLAY | Energy, Iron and Stone in the bottom bar; which counts as the score is not yet clear | About 30 s in menus, then mostly “can’t dig here” clicks |
+
+What they share, and what Phase 2 builds on:
+
+- **Every game starts and ends on a screen that needs one specific action**, and the controls text names it every time. The random agent lost a quarter to half of its time on these screens. The cheapest general gain is a stuck detector: if the screen barely changes for a few turns, try the start and restart actions the text names, then Space, Enter and R, then clicks on button-like boxes.
+- **The controls text is detailed and accurate.** It names keys, mouse use and even the end-screen message, so reading it well pays off, and later a language model can read it better than rules.
+- **An action probe must allow for motion the agent did not cause.** Blarglike only changes when you act, so screen change after a key is a clean signal. In Asteroid Capitalist things move anyway, so compare against a turn where the agent did nothing.
+- **The score is always on screen as text**, in a different place per game. A general score reader needs text reading (OCR); until then, time spent playing (not on menus) is a fair general proxy.
+
 ### Phase 3 · Learned policies (weeks 6–7, 6–19 Jan)
 
 - **Learn:** how policies are learned from reward (policy gradients, PPO) and from examples (behavioural cloning). Work through the first units and the PPO unit of the [Hugging Face Deep RL Course](https://huggingface.co/learn/deep-rl-course), and run [CleanRL](https://github.com/vwxyzjn/cleanrl)'s PPO on one Atari game to watch a training curve.
@@ -150,7 +166,7 @@ Habits that pay off:
 | --- | --- | --- | --- | --- | --- |
 | 1 | Starter notebook runs end to end | Forked the Drex Max public notebook, unchanged |  | 0.056 |  |
 | 2 | Knowing the game beats random: scripted > keys > random | random\_agent, keys\_agent, off\_line\_agent on off\_line | Best-life score: random 45, keys 15, scripted 30 |  | Ranking came out the opposite of the hypothesis; cause still to find |
-| 3 | Counting the move not yet visible stops the swinging | off\_line\_agent v2: latency compensation, collect blue squares | Best life 38 (v1: 30); average life 36 (v1: 17); on the line 65% of the time (v1: 47%) |  | Swinging gone and healing works; every life ended by stepping back under a falling square, fixed in v3 |
+| 3 | Fixing each death in turn lets the scripted agent beat random | off\_line\_agent v2–v4: latency compensation, blue squares, wait for a clear line, then a planner over all falling squares | Best life v2 38, v3 37, v4 63 (random 45); on the line 65% → 73% of the run; 10 s on the line per life (v1: 2.9 s) |  | Diagnose each death from the video; act on where things will be; plan over every threat, in the 12 px steps the player can actually take |
 
 ## Learning resources
 
