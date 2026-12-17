@@ -225,3 +225,4 @@ runs/
 *env/
 generalist-gaming-agent/assets/
 generalist-gaming-agent/kit/
+.DS_Store

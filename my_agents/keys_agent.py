@@ -22,7 +22,6 @@ PHRASES = {
     "wasd": ["w", "a", "s", "d"],
     "space": ["Space"],
     "enter": ["Enter"],
-    "return": ["Enter"],
     "shift": ["Shift"],
     "ctrl": ["Control"],
     "control": ["Control"],
@@ -56,7 +55,9 @@ def keys_from_text(text: str) -> tuple[list[str], bool]:
     low = text.lower()
     found: list[str] = []
     for phrase, keys in PHRASES.items():
-        if re.search(rf"\b{phrase}", low):
+        # Whole words only: "returns" is not Enter and "controls" is not Control. "arrow"
+        # may be plural ("arrows").
+        if re.search(rf"\b{phrase}s?\b" if phrase == "arrow" else rf"\b{phrase}\b", low):
             found += keys
     plain = re.sub(NOT_DIRECTIONS, " ", low)                    # "pick up" is not the up arrow
     for direction in ("left", "right", "up", "down"):          # "move left and right"
