@@ -11,9 +11,9 @@ Nothing in here knows any particular game. Three pieces:
                       window's screen change to the action that was running then.
 
 Why the crediting matters: a reply takes effect one grid point after the observation
-it answers, and runs during the next 4 frames. obs.frames holds exactly those 4 frames
-one observation later. So the change seen in obs.frames at turn k was caused by the
-action sent at turn k - 2. (This assumes the agent replies within about 150 ms, as
+it answers, and runs during the next 4 frames. Those frames end at the observation after
+that. So the change between the screens at turns k - 1 and k was caused by the action
+sent at turn k - 2. (This assumes the agent replies within about 150 ms, as
 these agents do; a slower agent would shift it.)
 
 Measured on the four sample games (largest change in any 0.2 s window):
@@ -38,6 +38,10 @@ import numpy as np
 
 THUMB_WIDTH = 160        # thumbnails for change(): small is fast and ignores JPEG noise
 CHANGE_LEVEL = 20        # a pixel counts as changed if its grey level moves by more than this
+HEAT_DECAY = 0.8         # the heat map forgets about half of what it saw within 3 turns (0.6 s)
+OWN_CLICK_RADIUS = 0.08  # ignore changes this close to our own clicks (share of screen width) ...
+OWN_CLICK_TURNS = 10     # ... for 2 s: cursors, selection boxes and "can't dig here" tooltips
+HOT_MARGIN = 0.1         # only look for hot spots in the middle 80%: edges hold scores and menus
 
 
 def thumb(jpeg: bytes) -> np.ndarray:
@@ -133,24 +137,80 @@ class Perception:
         self.labels: deque[str | None] = deque(maxlen=self.LAG + 1)
         self.recent: deque[float] = deque(maxlen=keep)      # the latest window changes, newest last
         self.results: dict[str, list[float]] = {}
+        self.current: np.ndarray | None = None              # the latest screen, as a thumbnail
+        self.heat: np.ndarray | None = None                 # where the screen has been changing lately
+        self.own_clicks: list[list[float]] = []             # [x share, y share, turns left]
 
     def reset(self) -> None:
         self.labels.clear()
         self.recent.clear()
         self.results.clear()
+        self.current = None
+        self.heat = None
+        self.own_clicks = []
 
     def observe(self, obs) -> float | None:
-        value = window_change(obs)
+        # The change over the last grid window: this screen against the previous turn's.
+        # (First against last of obs.frames would miss a move made in one jump at the very
+        # start of the window, as turn-based games do: all four frames would show it.)
+        previous, self.current = self.current, thumb(obs.image)
+        if previous is not None and previous.shape == self.current.shape:
+            value = change(previous, self.current)
+            self._add_heat(previous, self.current)
+        else:
+            value = window_change(obs)
         if value is not None:
             self.recent.append(value)
             if len(self.labels) == self.LAG and self.labels[0] is not None:
                 self.results.setdefault(self.labels[0], []).append(value)
         return value
 
+    def _add_heat(self, previous: np.ndarray, current: np.ndarray) -> None:
+        mask = (cv2.absdiff(previous, current) > CHANGE_LEVEL).astype(np.float32)
+        h, w = mask.shape
+        for click in self.own_clicks:                       # not the changes our own clicks made
+            cv2.circle(mask, (int(click[0] * w), int(click[1] * h)), int(OWN_CLICK_RADIUS * w), 0, -1)
+            click[2] -= 1
+        self.own_clicks = [c for c in self.own_clicks if c[2] > 0]
+        if self.heat is None or self.heat.shape != mask.shape:
+            self.heat = np.zeros_like(mask)
+        self.heat *= HEAT_DECAY
+        self.heat += mask
+
+    def clicked(self, x_share: float, y_share: float) -> None:
+        """Tell perception where the agent clicked (as shares of width and height)."""
+        self.own_clicks.append([x_share, y_share, OWN_CLICK_TURNS])
+
+    def hotspot(self, rng) -> tuple[float, float] | None:
+        """A spot where the screen has been changing lately, picked at random in proportion
+        to how much (as shares of width and height), or None if nothing has moved there."""
+        if self.heat is None:
+            return None
+        h, w = self.heat.shape
+        y0, y1, x0, x1 = int(HOT_MARGIN * h), int((1 - HOT_MARGIN) * h), int(HOT_MARGIN * w), int((1 - HOT_MARGIN) * w)
+        inner = self.heat[y0:y1, x0:x1]
+        total = float(inner.sum())
+        if total < 3.0:                                     # a few pixels' worth: nothing is moving
+            return None
+        index = int(np.searchsorted(np.cumsum(inner, axis=None), rng.random() * total))
+        row, col = divmod(min(index, inner.size - 1), inner.shape[1])
+        return (x0 + col + rng.random()) / w, (y0 + row + rng.random()) / h
+
     def sent(self, label: str | None) -> None:
         if len(self.labels) == self.LAG:
             self.labels.popleft()
         self.labels.append(label)
+
+    def differs_from(self, snapshot: np.ndarray | None) -> float:
+        """How different the latest screen is from an earlier one (0 if either is missing).
+        Unlike the window changes, this catches slow changes: a fade, an intro, a new level."""
+        if snapshot is None or self.current is None or snapshot.shape != self.current.shape:
+            return 0.0
+        return change(self.current, snapshot)
+
+    def busy_turns(self, turns: int, level: float) -> int:
+        """How many of the last `turns` windows changed by at least `level`."""
+        return sum(1 for value in list(self.recent)[-turns:] if value >= level)
 
     def activity(self, turns: int) -> float:
         """The largest change in the last `turns` windows (0 if none yet)."""
